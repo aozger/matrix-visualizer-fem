@@ -1,0 +1,796 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Matrix & Dot Product Laboratory</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@300;400;500;600&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet" />
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.2/babel.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/framer-motion/10.16.4/framer-motion.js"></script>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body { background: #0f1117; color: #eeffff; font-family: 'Syne', sans-serif; overflow-x: hidden; }
+  ::-webkit-scrollbar { width: 6px; }
+  ::-webkit-scrollbar-track { background: #0f1117; }
+  ::-webkit-scrollbar-thumb { background: #2a3045; border-radius: 3px; }
+  input[type=number]::-webkit-inner-spin-button,
+  input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; }
+  input[type=number] { -moz-appearance: textfield; }
+  input[type=range] { -webkit-appearance: none; appearance: none; background: transparent; cursor: pointer; width: 100%; }
+  input[type=range]::-webkit-slider-runnable-track { height: 4px; background: #2a3045; border-radius: 2px; }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: #82aaff; margin-top: -6px; box-shadow: 0 0 8px #82aaff44; }
+  input[type=range]::-moz-range-track { height: 4px; background: #2a3045; border-radius: 2px; }
+  input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; background: #82aaff; border: none; }
+  @keyframes fadeUp { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }
+  @keyframes popIn { from { transform: scale(0.6); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+  @keyframes glow-pulse { 0%,100% { box-shadow: 0 0 0 1.5px var(--glow), 0 0 14px var(--glow-soft); } 50% { box-shadow: 0 0 0 2px var(--glow), 0 0 22px var(--glow-soft); } }
+  .fade-up { animation: fadeUp 0.3s ease both; }
+  .pop-in { animation: popIn 0.25s cubic-bezier(.34,1.56,.64,1) both; }
+  .cell-hl { animation: glow-pulse 1.4s ease-in-out infinite; }
+  .tab-panel { display: none; }
+  .tab-panel.active { display: block; animation: fadeUp 0.25s ease both; }
+  button { font-family: 'Syne', sans-serif; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel">
+const { useState, useEffect, useRef, useCallback } = React;
+const { motion, AnimatePresence } = window.Motion || window.FramerMotion || {};
+
+// ── Palette ──────────────────────────────────────────────────────────────────
+const C = {
+  bg:'#0f1117', bgPanel:'#181c27', bgCard:'#1e2330', border:'#2a3045',
+  blue:'#82aaff', red:'#ff5370', green:'#c3e88d', yellow:'#ffcb6b',
+  orange:'#f78c6c', purple:'#c792ea', cyan:'#89ddff',
+  white:'#eeffff', gray:'#546e7a', grayMid:'#3d4f5f',
+  text:'#a6accd', textDim:'#4a5568',
+};
+const MONO = "'Fira Code', monospace";
+
+// ── Helpers ──────────────────────────────────────────────────────────────────
+const n = v => { const x = parseFloat(v); return isNaN(x) ? 0 : x; };
+const fmt = v => {
+  if (typeof v !== 'number') return v;
+  return Math.abs(v) < 1e-9 ? '0' : Number.isInteger(v) ? String(v) : v.toFixed(3);
+};
+const d2r = d => d * Math.PI / 180;
+const r2d = r => r * 180 / Math.PI;
+const matMul = (A, B) => [
+  [A[0][0]*B[0][0]+A[0][1]*B[1][0], A[0][0]*B[0][1]+A[0][1]*B[1][1]],
+  [A[1][0]*B[0][0]+A[1][1]*B[1][0], A[1][0]*B[0][1]+A[1][1]*B[1][1]],
+];
+const rotMat = deg => {
+  const r = d2r(deg);
+  return [[Math.cos(r), -Math.sin(r)], [Math.sin(r), Math.cos(r)]];
+};
+
+// ── Bracket SVG ──────────────────────────────────────────────────────────────
+function Bracket({ side, color, h = 110 }) {
+  const d = side === 'left'
+    ? `M12 6 L4 6 L4 ${h-6} L12 ${h-6}`
+    : `M2 6 L10 6 L10 ${h-6} L2 ${h-6}`;
+  return (
+    <svg width="14" height={h} viewBox={`0 0 14 ${h}`} style={{flexShrink:0}}>
+      <path d={d} stroke={color} strokeWidth="2.2" fill="none" strokeLinecap="round"/>
+    </svg>
+  );
+}
+
+// ── Matrix Input Grid ─────────────────────────────────────────────────────────
+function MatrixGrid({ data, onChange, color, label, hlRow=-1, hlCol=-1, colMode=false }) {
+  return (
+    <div style={{display:'flex',flexDirection:'column',alignItems:'center',gap:8}}>
+      <span style={{fontFamily:MONO,fontSize:11,color,letterSpacing:'0.18em',textTransform:'uppercase',opacity:.85}}>{label}</span>
+      <div style={{display:'flex',alignItems:'center',gap:4}}>
+        <Bracket side="left" color={color} h={110}/>
+        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:6}}>
+          {data.map((row,r) => row.map((val,c) => {
+            const hi = colMode ? c===hlCol : r===hlRow;
+            return (
+              <input
+                key={`${r}-${c}`}
+                type="number"
+                value={val}
+                onChange={e => {
+                  const d = data.map(row=>[...row]);
+                  d[r][c] = e.target.value==='' ? '' : parseFloat(e.target.value)||0;
+                  onChange(d);
+                }}
+                style={{
+                  width:64, height:64, textAlign:'center', fontSize:18,
+                  fontFamily:MONO, fontWeight:600, color,
+                  border: hi ? `1.5px solid ${color}` : `1px solid ${C.border}`,
+                  borderRadius:8, outline:'none',
+                  background: hi ? `${color}1a` : C.bgCard,
+                  boxShadow: hi ? `0 0 14px ${color}55` : 'none',
+                  transform: hi ? 'scale(1.06)' : 'scale(1)',
+                  transition:'all 0.25s',
+                  '--glow': color, '--glow-soft': `${color}55`,
+                }}
+                className={hi ? 'cell-hl' : ''}
+              />
+            );
+          }))}
+        </div>
+        <Bracket side="right" color={color} h={110}/>
+      </div>
+    </div>
+  );
+}
+
+// ── Result Cell ───────────────────────────────────────────────────────────────
+function ResultCell({ value, active, color }) {
+  return (
+    <div
+      key={value}
+      style={{
+        width:64, height:64, display:'flex', alignItems:'center', justifyContent:'center',
+        borderRadius:8, fontFamily:MONO, fontSize:18, fontWeight:700,
+        color: value==='?' ? C.textDim : color,
+        border: active ? `1.5px solid ${color}` : `1px solid ${C.border}`,
+        background: active ? `${color}18` : C.bgCard,
+        boxShadow: active ? `0 0 20px ${color}55` : 'none',
+        transform: active ? 'scale(1.1)' : 'scale(1)',
+        transition:'all 0.3s',
+        '--glow': color, '--glow-soft': `${color}55`,
+      }}
+      className={active ? 'cell-hl' : ''}
+    >
+      <span key={`v-${value}`} className={active ? 'pop-in' : ''}>{value}</span>
+    </div>
+  );
+}
+
+// ── Scrubber ──────────────────────────────────────────────────────────────────
+function Scrubber({ step, total, onChange, isPlaying, onPlay, onReset }) {
+  const pct = total > 1 ? (step / (total-1)) * 100 : 0;
+  const STEPS_LABELS = ['C[1,1]','C[1,2]','C[2,1]','C[2,2]'];
+  return (
+    <div style={{display:'flex',alignItems:'center',gap:10,padding:'10px 14px',background:C.bgCard,borderRadius:12,border:`1px solid ${C.border}`,flexWrap:'wrap',rowGap:8}}>
+      <button onClick={onReset} title="Reset" style={{background:'none',border:'none',cursor:'pointer',color:C.gray,padding:4,display:'flex',alignItems:'center'}}>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 .49-3.77"/></svg>
+      </button>
+      <button onClick={onPlay} style={{
+        background: isPlaying ? `${C.red}22` : `${C.green}22`,
+        border:`1px solid ${isPlaying ? C.red : C.green}55`,
+        borderRadius:7, cursor:'pointer', color: isPlaying ? C.red : C.green,
+        padding:'4px 14px', fontSize:11, fontFamily:MONO, letterSpacing:'0.1em', whiteSpace:'nowrap',
+      }}>
+        {isPlaying ? '◼ STOP' : '▶ PLAY ALL'}
+      </button>
+      <div style={{flex:1,minWidth:120,position:'relative'}}>
+        <div style={{position:'absolute',top:'50%',left:0,height:4,width:`${pct}%`,background:C.blue,borderRadius:2,transform:'translateY(-50%)',pointerEvents:'none',boxShadow:`0 0 8px ${C.blue}66`,zIndex:1,transition:'width 0.15s'}}/>
+        <input type="range" min={0} max={total-1} value={step} onChange={e=>onChange(+e.target.value)} style={{position:'relative',zIndex:2}}/>
+      </div>
+      <div style={{display:'flex',gap:5,alignItems:'center'}}>
+        {Array.from({length:total}).map((_,i)=>(
+          <button key={i} onClick={()=>onChange(i)} title={STEPS_LABELS[i]} style={{
+            width:10, height:10, borderRadius:'50%', border:'none', cursor:'pointer',
+            background: i<step ? C.green : i===step ? C.blue : C.border,
+            transform: i===step ? 'scale(1.35)' : 'scale(1)',
+            transition:'all 0.2s', boxShadow: i===step ? `0 0 6px ${C.blue}` : 'none',
+          }}/>
+        ))}
+      </div>
+      <span style={{fontFamily:MONO,fontSize:11,color:C.blue,whiteSpace:'nowrap'}}>
+        {step+1} / {total} — {STEPS_LABELS[step]||'—'}
+      </span>
+    </div>
+  );
+}
+
+// ── Equation Panel ────────────────────────────────────────────────────────────
+function EquationPanel({ S, K, step, isEW }) {
+  const STEPS = [[0,0],[0,1],[1,0],[1,1]];
+  if (step < 0 || step >= STEPS.length) return null;
+  const [r, c] = STEPS[step];
+
+  if (isEW) {
+    const val = n(S[r][c]) * n(K[r][c]);
+    return (
+      <div className="fade-up" style={{padding:'14px 18px',background:C.bgCard,borderRadius:12,border:`1px solid ${C.yellow}44`,fontFamily:MONO}}>
+        <div style={{fontSize:10,color:C.yellow,letterSpacing:'0.2em',marginBottom:8,textTransform:'uppercase'}}>⚡ Element-wise · C[{r+1}][{c+1}]</div>
+        <div style={{fontSize:20,display:'flex',gap:10,alignItems:'center',flexWrap:'wrap'}}>
+          <span style={{color:C.blue}}>A[{r+1},{c+1}] = {n(S[r][c])}</span>
+          <span style={{color:C.text}}>.*</span>
+          <span style={{color:C.red}}>B[{r+1},{c+1}] = {n(K[r][c])}</span>
+          <span style={{color:C.text}}>=</span>
+          <span className="pop-in" style={{color:C.yellow,fontSize:28,fontWeight:700}}>{fmt(val)}</span>
+        </div>
+        <div style={{fontSize:11,color:C.textDim,marginTop:6}}>No row-column dance — direct positional multiply</div>
+      </div>
+    );
+  }
+
+  const s0=n(S[r][0]), s1=n(S[r][1]), k0=n(K[0][c]), k1=n(K[1][c]);
+  const p0=s0*k0, p1=s1*k1, result=p0+p1;
+  return (
+    <div className="fade-up" style={{padding:'14px 18px',background:C.bgCard,borderRadius:12,border:`1px solid ${C.green}44`,fontFamily:MONO}}>
+      <div style={{fontSize:10,color:C.green,letterSpacing:'0.2em',marginBottom:8,textTransform:'uppercase'}}>⊗ Dot Product · Row {r+1} of A · Col {c+1} of B → C[{r+1}][{c+1}]</div>
+      <div style={{fontSize:18,display:'flex',gap:8,alignItems:'center',flexWrap:'wrap'}}>
+        <span style={{color:C.gray}}>(</span>
+        <span style={{color:C.blue}}>{s0}</span>
+        <span style={{color:C.text}}>×</span>
+        <span style={{color:C.red}}>{k0}</span>
+        <span style={{color:C.gray}}>)</span>
+        <span style={{color:C.gray,fontSize:13}}>[{fmt(p0)}]</span>
+        <span style={{color:C.text}}>+</span>
+        <span style={{color:C.gray}}>(</span>
+        <span style={{color:C.blue}}>{s1}</span>
+        <span style={{color:C.text}}>×</span>
+        <span style={{color:C.red}}>{k1}</span>
+        <span style={{color:C.gray}}>)</span>
+        <span style={{color:C.gray,fontSize:13}}>[{fmt(p1)}]</span>
+        <span style={{color:C.text}}>=</span>
+        <span className="pop-in" style={{color:C.green,fontSize:28,fontWeight:700}}>{fmt(result)}</span>
+      </div>
+      <div style={{marginTop:6,fontSize:12,color:C.textDim}}>
+        = <span style={{color:C.cyan}}>{fmt(p0)}</span> + <span style={{color:C.purple}}>{fmt(p1)}</span> = <span style={{color:C.green,fontWeight:700}}>{fmt(result)}</span>
+      </div>
+    </div>
+  );
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// TAB 1 — Matrix Multiply
+// ════════════════════════════════════════════════════════════════════════════
+function TabMatrix() {
+  const [S, setS] = useState([[2,1],[3,4]]);
+  const [K, setK] = useState([[5,6],[7,8]]);
+  const [isEW, setIsEW] = useState(false);
+  const [step, setStep] = useState(-1);
+  const [result, setResult] = useState([['?','?'],['?','?']]);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const timer = useRef(null);
+  const STEPS = [[0,0],[0,1],[1,0],[1,1]];
+
+  const computeCell = (S,K,r,c,ew) => ew
+    ? n(S[r][c])*n(K[r][c])
+    : n(S[r][0])*n(K[0][c]) + n(S[r][1])*n(K[1][c]);
+
+  function reset() {
+    clearTimeout(timer.current);
+    setStep(-1); setResult([['?','?'],['?','?']]); setIsPlaying(false);
+  }
+
+  function handleScrub(v) {
+    clearTimeout(timer.current); setIsPlaying(false); setStep(v);
+    const r2 = [['?','?'],['?','?']];
+    for (let i=0; i<=v; i++) {
+      const [r,c] = STEPS[i];
+      r2[r][c] = fmt(computeCell(S,K,r,c,isEW));
+    }
+    setResult(r2);
+  }
+
+  useEffect(() => {
+    if (!isPlaying) return;
+    let idx = 0;
+    function tick() {
+      if (idx >= STEPS.length) { setIsPlaying(false); return; }
+      const [r,c] = STEPS[idx];
+      setStep(idx);
+      timer.current = setTimeout(() => {
+        const val = computeCell(S,K,r,c,isEW);
+        setResult(m => { const nm=m.map(row=>[...row]); nm[r][c]=fmt(val); return nm; });
+        idx++;
+        timer.current = setTimeout(tick, 450);
+      }, 900);
+    }
+    tick();
+    return () => clearTimeout(timer.current);
+  }, [isPlaying]);
+
+  const activeCell = step>=0 && step<4 ? STEPS[step] : null;
+  const [hr,hc] = activeCell||[-1,-1];
+
+  return (
+    <div style={{display:'flex',flexDirection:'column',gap:18}}>
+      {/* Toggle */}
+      <div style={{display:'flex',justifyContent:'center'}}>
+        <div style={{display:'flex',alignItems:'center',gap:12,padding:'8px 18px',background:C.bgCard,borderRadius:40,border:`1px solid ${C.border}`}}>
+          <span style={{fontSize:12,color:!isEW?C.blue:C.gray,fontFamily:MONO,transition:'color 0.2s'}}>A * B (Matrix Mul)</span>
+          <div onClick={()=>{setIsEW(!isEW);reset();}} style={{
+            width:48,height:24,borderRadius:12,cursor:'pointer',position:'relative',
+            background: isEW ? `${C.yellow}cc` : `${C.blue}cc`,
+            transition:'background 0.3s',
+          }}>
+            <div style={{
+              position:'absolute',top:4,left: isEW?26:4,width:16,height:16,
+              borderRadius:'50%',background:'#fff',boxShadow:'0 1px 4px #0005',
+              transition:'left 0.25s cubic-bezier(.34,1.56,.64,1)',
+            }}/>
+          </div>
+          <span style={{fontSize:12,color:isEW?C.yellow:C.gray,fontFamily:MONO,transition:'color 0.2s'}}>A .* B (Element-wise)</span>
+        </div>
+      </div>
+
+      {isEW && (
+        <div className="fade-up" style={{textAlign:'center',padding:'8px 14px',background:`${C.yellow}12`,border:`1px solid ${C.yellow}44`,borderRadius:8,fontSize:12,color:C.yellow,fontFamily:MONO}}>
+          ⚠ MATLAB TRAP — .* is element-wise multiplication, not the geometric transformation!
+        </div>
+      )}
+
+      {/* Matrices row */}
+      <div style={{display:'flex',alignItems:'center',justifyContent:'center',gap:16,flexWrap:'wrap'}}>
+        <MatrixGrid data={S} onChange={d=>{setS(d);reset();}} color={C.blue} label="A (Rows)" hlRow={hr} hlCol={hc} colMode={false}/>
+        <div style={{fontSize:30,color:C.grayMid,fontFamily:MONO,padding:'0 4px'}}>{isEW ? '.*' : '×'}</div>
+        <MatrixGrid data={K} onChange={d=>{setK(d);reset();}} color={C.red} label="B (Cols)" hlRow={hr} hlCol={hc} colMode={true}/>
+        <div style={{fontSize:30,color:C.grayMid,fontFamily:MONO}}>=</div>
+        {/* Result */}
+        <div style={{display:'flex',flexDirection:'column',alignItems:'center',gap:8}}>
+          <span style={{fontFamily:MONO,fontSize:11,color:isEW?C.yellow:C.green,letterSpacing:'0.18em',textTransform:'uppercase',opacity:.85}}>C = Result</span>
+          <div style={{display:'flex',alignItems:'center',gap:4}}>
+            <Bracket side="left" color={isEW?C.yellow:C.green} h={110}/>
+            <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:6}}>
+              {result.map((row,r)=>row.map((val,c)=>(
+                <ResultCell key={`${r}-${c}-${val}`} value={val} active={!!activeCell&&activeCell[0]===r&&activeCell[1]===c} color={isEW?C.yellow:C.green}/>
+              )))}
+            </div>
+            <Bracket side="right" color={isEW?C.yellow:C.green} h={110}/>
+          </div>
+        </div>
+      </div>
+
+      {/* Scrubber */}
+      <Scrubber step={Math.max(0,step)} total={4} onChange={handleScrub} isPlaying={isPlaying}
+        onPlay={()=>{reset();setTimeout(()=>setIsPlaying(true),60);}} onReset={reset}/>
+
+      {/* Equation */}
+      {step>=0 && <EquationPanel key={`${step}-${isEW}`} S={S} K={K} step={step} isEW={isEW}/>}
+    </div>
+  );
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// TAB 2 — Dot Product
+// ════════════════════════════════════════════════════════════════════════════
+function TabDotProduct() {
+  const [aAngle, setAAngle] = useState(35);
+  const [bAngle, setBAngle] = useState(-15);
+  const [aMag, setAMag] = useState(3.2);
+  const [bMag, setBMag] = useState(2.5);
+  const [showProj, setShowProj] = useState(true);
+  const svgRef = useRef(null);
+
+  const SIZE = 280, SCALE = 58, cx = SIZE/2, cy = SIZE/2;
+  const toS = (x,y) => [cx + x*SCALE, cy - y*SCALE];
+
+  const aRad = d2r(aAngle), bRad = d2r(bAngle);
+  const ax = aMag*Math.cos(aRad), ay = aMag*Math.sin(aRad);
+  const bx = bMag*Math.cos(bRad), by = bMag*Math.sin(bRad);
+  const dot = ax*bx + ay*by;
+  const cosT = Math.max(-1, Math.min(1, dot/(aMag*bMag)));
+  const theta = Math.acos(cosT);
+  const projLen = aMag * cosT;
+
+  const [ax2,ay2] = toS(ax,ay);
+  const [bx2,by2] = toS(bx,by);
+  const bUx=bx/bMag, bUy=by/bMag;
+  const [px2,py2] = toS(projLen*bUx, projLen*bUy);
+
+  // Arc
+  const arcR = 34;
+  const a1 = -bRad, a2 = -aRad;
+  const arcX1=cx+arcR*Math.cos(a1), arcY1=cy+arcR*Math.sin(a1);
+  const arcX2=cx+arcR*Math.cos(a2), arcY2=cy+arcR*Math.sin(a2);
+  const diffDeg = ((aAngle - bAngle) + 360) % 360;
+  const large = diffDeg > 180 ? 1 : 0;
+  const sweep = aAngle < bAngle ? 0 : 1;
+
+  function ArrowSVG({x1,y1,x2,y2,color,dashed,width=2.5}) {
+    const dx=x2-x1,dy=y2-y1,len=Math.sqrt(dx*dx+dy*dy);
+    if (len<2) return null;
+    const ux=dx/len,uy=dy/len,hw=7,hl=11;
+    const bx3=x2-ux*hl,by3=y2-uy*hl;
+    const p1x=bx3-uy*hw/2,p1y=by3+ux*hw/2,p2x=bx3+uy*hw/2,p2y=by3-ux*hw/2;
+    return (
+      <g>
+        <line x1={x1} y1={y1} x2={bx3} y2={by3} stroke={color} strokeWidth={width}
+          strokeDasharray={dashed?'5,4':'none'} opacity={dashed?.55:1}/>
+        {!dashed && <polygon points={`${x2},${y2} ${p1x},${p1y} ${p2x},${p2y}`} fill={color}/>}
+      </g>
+    );
+  }
+
+  const status = Math.abs(dot)<0.01 ? '⊥ Orthogonal — dot product ≈ 0'
+    : dot>0 ? '↗ Same general direction — positive projection'
+    : '↙ Opposite directions — negative projection';
+
+  return (
+    <div style={{display:'flex',gap:20,flexWrap:'wrap',justifyContent:'center'}}>
+      {/* Canvas */}
+      <div style={{position:'relative'}}>
+        <svg ref={svgRef} width={SIZE} height={SIZE} style={{background:C.bgCard,borderRadius:16,border:`1px solid ${C.border}`,display:'block'}}>
+          {[-4,-3,-2,-1,0,1,2,3,4].map(i=>(
+            <g key={i} opacity="0.1">
+              <line x1={cx+i*SCALE} y1={0} x2={cx+i*SCALE} y2={SIZE} stroke={C.text} strokeWidth="1"/>
+              <line x1={0} y1={cy+i*SCALE} x2={SIZE} y2={cy+i*SCALE} stroke={C.text} strokeWidth="1"/>
+            </g>
+          ))}
+          <line x1={0} y1={cy} x2={SIZE} y2={cy} stroke={C.border} strokeWidth="1.5"/>
+          <line x1={cx} y1={0} x2={cx} y2={SIZE} stroke={C.border} strokeWidth="1.5"/>
+          <text x={SIZE-8} y={cy-6} fill={C.gray} fontSize="10" textAnchor="end" fontFamily={MONO}>x</text>
+          <text x={cx+6} y={12} fill={C.gray} fontSize="10" fontFamily={MONO}>y</text>
+
+          <path d={`M ${arcX1} ${arcY1} A ${arcR} ${arcR} 0 ${large} ${sweep} ${arcX2} ${arcY2}`}
+            stroke={C.purple} strokeWidth="1.5" fill="none" opacity="0.8"/>
+          <text x={cx+arcR*1.2*Math.cos((a1+a2)/2)} y={cy+arcR*1.2*Math.sin((a1+a2)/2)}
+            fill={C.purple} fontSize="12" textAnchor="middle" fontFamily={MONO}>θ</text>
+
+          {showProj && <>
+            <ArrowSVG x1={cx} y1={cy} x2={px2} y2={py2} color={C.yellow} width={2.5}/>
+            <ArrowSVG x1={ax2} y1={ay2} x2={px2} y2={py2} color={C.cyan} dashed width={1.5}/>
+            <text x={(cx+px2)/2+10} y={(cy+py2)/2} fill={C.yellow} fontSize="10" fontFamily={MONO}>proj</text>
+          </>}
+
+          <ArrowSVG x1={cx} y1={cy} x2={bx2} y2={by2} color={C.red}/>
+          <ArrowSVG x1={cx} y1={cy} x2={ax2} y2={ay2} color={C.blue}/>
+
+          <text x={ax2+8} y={ay2-4} fill={C.blue} fontSize="14" fontWeight="700" fontFamily={MONO}>a</text>
+          <text x={bx2+8} y={by2-4} fill={C.red} fontSize="14" fontWeight="700" fontFamily={MONO}>b</text>
+        </svg>
+        <button onClick={()=>setShowProj(v=>!v)} style={{
+          position:'absolute',bottom:8,right:8,fontSize:10,padding:'4px 10px',
+          borderRadius:6,border:`1px solid ${C.border}`,background:C.bgPanel,color:C.text,cursor:'pointer',fontFamily:MONO,
+        }}>{showProj?'Hide Proj':'Show Proj'}</button>
+      </div>
+
+      {/* Controls */}
+      <div style={{display:'flex',flexDirection:'column',gap:12,minWidth:250,maxWidth:300}}>
+        {[
+          {label:'a — angle (°)',val:aAngle,set:setAAngle,min:-180,max:180,step:1,color:C.blue},
+          {label:'a — magnitude',val:aMag,set:setAMag,min:0.5,max:4,step:0.1,color:C.blue},
+          {label:'b — angle (°)',val:bAngle,set:setBAngle,min:-180,max:180,step:1,color:C.red},
+          {label:'b — magnitude',val:bMag,set:setBMag,min:0.5,max:4,step:0.1,color:C.red},
+        ].map(({label,val,set,min,max,step,color})=>(
+          <div key={label}>
+            <div style={{display:'flex',justifyContent:'space-between',marginBottom:4}}>
+              <span style={{fontSize:11,fontFamily:MONO,color}}>{label}</span>
+              <span style={{fontSize:11,fontFamily:MONO,color:C.white}}>{typeof val==='number'&&!Number.isInteger(val)?val.toFixed(1):val}</span>
+            </div>
+            <input type="range" min={min} max={max} step={step} value={val} onChange={e=>set(+e.target.value)}/>
+          </div>
+        ))}
+
+        <div style={{marginTop:4,padding:'14px 16px',background:C.bgCard,borderRadius:12,border:`1px solid ${C.green}44`,fontFamily:MONO}}>
+          <div style={{fontSize:10,color:C.green,letterSpacing:'0.18em',marginBottom:10,textTransform:'uppercase'}}>Dot Product Analysis</div>
+          <div style={{display:'grid',gap:7,fontSize:13}}>
+            <div><span style={{color:C.text}}>a⃗ = </span><span style={{color:C.blue}}>({fmt(ax)}, {fmt(ay)})</span></div>
+            <div><span style={{color:C.text}}>b⃗ = </span><span style={{color:C.red}}>({fmt(bx)}, {fmt(by)})</span></div>
+            <hr style={{border:'none',borderTop:`1px solid ${C.border}`,margin:'2px 0'}}/>
+            <div><span style={{color:C.text}}>|a| = </span><span style={{color:C.blue}}>{fmt(aMag)}</span><span style={{color:C.text}}>  |b| = </span><span style={{color:C.red}}>{fmt(bMag)}</span></div>
+            <div><span style={{color:C.text}}>θ = </span><span style={{color:C.purple}}>{fmt(r2d(theta))}°</span></div>
+            <div><span style={{color:C.text}}>cos θ = </span><span style={{color:C.purple}}>{fmt(cosT)}</span></div>
+            <div><span style={{color:C.text}}>Proj len = </span><span style={{color:C.yellow}}>{fmt(projLen)}</span></div>
+            <hr style={{border:'none',borderTop:`1px solid ${C.border}`,margin:'2px 0'}}/>
+            <div style={{fontSize:11,color:C.textDim}}>|a| × |b| × cos θ =</div>
+            <div className="pop-in" key={fmt(dot)} style={{fontSize:28,fontWeight:700,color:C.green,textAlign:'center'}}>{fmt(dot)}</div>
+          </div>
+        </div>
+        <div style={{fontSize:11,color:C.textDim,fontFamily:MONO,lineHeight:1.7}}>{status}</div>
+      </div>
+    </div>
+  );
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// TAB 3 — FEM Stiffness
+// ════════════════════════════════════════════════════════════════════════════
+function TabFEM() {
+  const [angle, setAngle] = useState(0);
+  const [spinning, setSpinning] = useState(false);
+  const rafRef = useRef(null);
+  const angleRef = useRef(0);
+
+  const R = rotMat(angle);
+  const UNIT = [[1,1],[-1,1],[-1,-1],[1,-1]];
+  const cos = Math.cos(d2r(angle)), sin = Math.sin(d2r(angle));
+  const rotated = UNIT.map(([x,y]) => [cos*x - sin*y, sin*x + cos*y]);
+
+  const SIZE=280, SCALE=70, cx=SIZE/2, cy=SIZE/2;
+  const toS=(x,y)=>[cx+x*SCALE, cy-y*SCALE];
+  const toPoly=pts=>pts.map(([x,y])=>toS(x,y).join(',')).join(' ');
+
+  function startSpin() {
+    setSpinning(true);
+    angleRef.current = angle;
+    function step() {
+      angleRef.current = (angleRef.current + 1.2) % 360;
+      setAngle(Math.round(angleRef.current));
+      rafRef.current = requestAnimationFrame(step);
+    }
+    rafRef.current = requestAnimationFrame(step);
+  }
+  function stopSpin() { cancelAnimationFrame(rafRef.current); setSpinning(false); }
+  useEffect(() => () => cancelAnimationFrame(rafRef.current), []);
+
+  // Rotation arc
+  const arcPath = (() => {
+    if (angle === 0) return null;
+    const r2=32, deg=angle%360;
+    const x1=cx+r2, y1=cy;
+    const a2 = -d2r(deg);
+    const x2=cx+r2*Math.cos(a2), y2=cy+r2*Math.sin(a2);
+    const lg = Math.abs(deg)>180?1:0;
+    const sw = deg>0?1:0;
+    return {x1,y1,x2,y2,r2,lg,sw,deg};
+  })();
+
+  return (
+    <div style={{display:'flex',flexDirection:'column',gap:18}}>
+      <div style={{display:'flex',gap:20,flexWrap:'wrap',justifyContent:'center'}}>
+        {/* Canvas */}
+        <svg width={SIZE} height={SIZE} style={{background:C.bgCard,borderRadius:16,border:`1px solid ${C.border}`,display:'block',flexShrink:0}}>
+          {[-3,-2,-1,0,1,2,3].map(i=>(
+            <g key={i} opacity="0.1">
+              <line x1={cx+i*SCALE} y1={0} x2={cx+i*SCALE} y2={SIZE} stroke={C.text} strokeWidth="1"/>
+              <line x1={0} y1={cy+i*SCALE} x2={SIZE} y2={cy+i*SCALE} stroke={C.text} strokeWidth="1"/>
+            </g>
+          ))}
+          <line x1={0} y1={cy} x2={SIZE} y2={cy} stroke={C.border} strokeWidth="1.5"/>
+          <line x1={cx} y1={0} x2={cx} y2={SIZE} stroke={C.border} strokeWidth="1.5"/>
+
+          {/* Ghost original */}
+          <polygon points={toPoly(UNIT)} fill={`${C.blue}0d`} stroke={C.blue} strokeWidth="1.5" strokeDasharray="5,4" opacity="0.6"/>
+
+          {arcPath && (
+            <g>
+              <path d={`M ${arcPath.x1} ${arcPath.y1} A ${arcPath.r2} ${arcPath.r2} 0 ${arcPath.lg} ${arcPath.sw} ${arcPath.x2} ${arcPath.y2}`}
+                stroke={C.purple} strokeWidth="1.5" fill="none" opacity="0.8"/>
+              <text x={cx+42} y={cy-20} fill={C.purple} fontSize="11" fontFamily={MONO}>{angle}°</text>
+            </g>
+          )}
+
+          {/* Rotated */}
+          <polygon points={toPoly(rotated)} fill={`${C.green}18`} stroke={C.green} strokeWidth="2.5"/>
+          {rotated.map(([x,y],i) => { const [sx,sy]=toS(x,y); return <circle key={i} cx={sx} cy={sy} r="4.5" fill={C.green}/>; })}
+          {UNIT.map(([x,y],i) => { const [sx,sy]=toS(x,y); return <circle key={i} cx={sx} cy={sy} r="3" fill={C.blue} opacity="0.4"/>; })}
+          <circle cx={cx} cy={cy} r="5" fill={C.orange}/>
+        </svg>
+
+        {/* Controls */}
+        <div style={{display:'flex',flexDirection:'column',gap:14,minWidth:260}}>
+          <div>
+            <div style={{display:'flex',justifyContent:'space-between',marginBottom:6}}>
+              <span style={{fontSize:11,fontFamily:MONO,color:C.purple}}>Rotation Angle θ</span>
+              <span style={{fontSize:11,fontFamily:MONO,color:C.white}}>{angle}°</span>
+            </div>
+            <input type="range" min={0} max={360} value={angle} onChange={e=>{stopSpin();setAngle(+e.target.value);}}/>
+          </div>
+
+          <div style={{display:'flex',gap:8}}>
+            {[30,45,60,90,180].map(a=>(
+              <button key={a} onClick={()=>{stopSpin();setAngle(a);}} style={{
+                flex:1,padding:'6px 4px',borderRadius:7,border:`1px solid ${C.purple}44`,
+                background: angle===a?`${C.purple}22`:C.bgCard, color:C.purple,cursor:'pointer',fontSize:11,fontFamily:MONO,
+              }}>{a}°</button>
+            ))}
+          </div>
+
+          <div style={{display:'flex',gap:8}}>
+            <button onClick={spinning?stopSpin:startSpin} style={{
+              flex:1,padding:'8px 12px',borderRadius:8,border:`1px solid ${C.purple}55`,
+              background: spinning?`${C.purple}22`:C.bgCard,color:C.purple,cursor:'pointer',fontSize:12,fontFamily:MONO,
+            }}>{spinning?'⏹ Stop':'⟳ Auto Spin'}</button>
+            <button onClick={()=>{stopSpin();setAngle(0);}} style={{
+              padding:'8px 12px',borderRadius:8,border:`1px solid ${C.border}`,background:C.bgCard,color:C.gray,cursor:'pointer',fontSize:12,fontFamily:MONO,
+            }}>Reset</button>
+          </div>
+
+          {/* Rotation Matrix */}
+          <div style={{padding:'14px 16px',background:C.bgCard,borderRadius:12,border:`1px solid ${C.purple}44`,fontFamily:MONO}}>
+            <div style={{fontSize:10,color:C.purple,letterSpacing:'0.18em',marginBottom:10,textTransform:'uppercase'}}>Rotation Matrix R(θ)</div>
+            <div style={{display:'flex',alignItems:'center',gap:6,marginBottom:10}}>
+              <Bracket side="left" color={C.purple} h={80}/>
+              <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:5}}>
+                {R.map((row,r)=>row.map((val,c)=>(
+                  <div key={`${r}-${c}`} style={{
+                    width:74,height:36,display:'flex',alignItems:'center',justifyContent:'center',
+                    background:C.bgPanel,borderRadius:6,color:C.purple,fontSize:13,border:`1px solid ${C.border}`,fontFamily:MONO,
+                  }}>{fmt(val)}</div>
+                )))}
+              </div>
+              <Bracket side="right" color={C.purple} h={80}/>
+            </div>
+            <div style={{fontSize:11,color:C.textDim,lineHeight:1.9}}>
+              <div><span style={{color:C.cyan}}>cos {angle}° = {fmt(cos)}</span></div>
+              <div><span style={{color:C.orange}}>sin {angle}° = {fmt(sin)}</span></div>
+            </div>
+          </div>
+
+          <div style={{padding:'12px 14px',background:C.bgCard,borderRadius:10,border:`1px solid ${C.border}`,fontSize:11,color:C.text,lineHeight:1.8,fontFamily:MONO}}>
+            <span style={{color:C.orange}}>FEM Context:</span> Global stiffness = <span style={{color:C.purple}}>Rᵀ · Kₑ · R</span>
+            <br/>This rotation transforms local element stiffness into the global coordinate system — <em>exactly this animation</em>, applied to each finite element.
+          </div>
+        </div>
+      </div>
+
+      {/* Coordinate table */}
+      <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:12}}>
+        {[['Original (blue ghost)', UNIT, C.blue],['Rotated (green)', rotated, C.green]].map(([lbl,pts,col])=>(
+          <div key={lbl} style={{padding:'12px 14px',background:C.bgCard,borderRadius:10,border:`1px solid ${col}33`}}>
+            <div style={{fontSize:10,color:col,letterSpacing:'0.18em',marginBottom:8,textTransform:'uppercase'}}>{lbl}</div>
+            {pts.map(([x,y],i)=>(
+              <div key={i} style={{fontSize:12,fontFamily:MONO,color:C.text,lineHeight:1.9}}>
+                P{i+1}: (<span style={{color:col}}>{fmt(x)}</span>, <span style={{color:col}}>{fmt(y)}</span>)
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// TAB 4 — MATLAB Reality Check
+// ════════════════════════════════════════════════════════════════════════════
+function TabMATLAB() {
+  const [A, setA] = useState([[2,1],[0,3]]);
+  const [B, setB] = useState([[1,2],[3,1]]);
+
+  const stdR = matMul(A,B);
+  const ewR = A.map((row,r)=>row.map((v,c)=>v*B[r][c]));
+
+  const SIZE=200, SCALE=55, cx=SIZE/2, cy=SIZE/2;
+  const toS=(x,y)=>[cx+x*SCALE, cy-y*SCALE];
+  const UNIT=[[0,0],[1,0],[1,1],[0,1]];
+  const trf=(M,pts)=>pts.map(([x,y])=>[M[0][0]*x+M[0][1]*y, M[1][0]*x+M[1][1]*y]);
+  const toPoly=(pts,fn)=>pts.map(fn).map(p=>p.join(',')).join(' ');
+
+  function MiniCanvas({pts,color,label,note}) {
+    const screen = pts.map(([x,y])=>toS(x,y));
+    const unitScreen = UNIT.map(([x,y])=>toS(x,y));
+    return (
+      <div style={{display:'flex',flexDirection:'column',alignItems:'center',gap:6}}>
+        <svg width={SIZE} height={SIZE} style={{background:C.bgCard,borderRadius:12,border:`1px solid ${color}33`}}>
+          {[-2,-1,0,1,2,3].map(i=>(
+            <g key={i} opacity="0.08">
+              <line x1={cx+i*SCALE} y1={0} x2={cx+i*SCALE} y2={SIZE} stroke={C.text} strokeWidth="1"/>
+              <line x1={0} y1={cy+i*SCALE} x2={SIZE} y2={cy+i*SCALE} stroke={C.text} strokeWidth="1"/>
+            </g>
+          ))}
+          <line x1={0} y1={cy} x2={SIZE} y2={cy} stroke={C.border} strokeWidth="1"/>
+          <line x1={cx} y1={0} x2={cx} y2={SIZE} stroke={C.border} strokeWidth="1"/>
+          <polygon points={unitScreen.map(p=>p.join(',')).join(' ')} fill={`${C.gray}10`} stroke={C.grayMid} strokeWidth="1" strokeDasharray="3,3"/>
+          <polygon points={screen.map(p=>p.join(',')).join(' ')} fill={`${color}20`} stroke={color} strokeWidth="2"/>
+          {screen.map(([x,y],i)=><circle key={i} cx={x} cy={y} r="3.5" fill={color}/>)}
+        </svg>
+        <div style={{textAlign:'center'}}>
+          <div style={{fontSize:13,fontWeight:700,fontFamily:MONO,color}}>{label}</div>
+          <div style={{fontSize:10,color:C.textDim,fontFamily:MONO,marginTop:2}}>{note}</div>
+        </div>
+      </div>
+    );
+  }
+
+  const equal = JSON.stringify(stdR)===JSON.stringify(ewR);
+
+  return (
+    <div style={{display:'flex',flexDirection:'column',gap:18}}>
+      <div style={{padding:'14px 18px',background:`${C.yellow}12`,border:`1px solid ${C.yellow}44`,borderRadius:12,fontFamily:MONO}}>
+        <div style={{fontSize:13,color:C.yellow,fontWeight:700,marginBottom:6}}>⚠ The MATLAB Trap — Visualized Geometrically</div>
+        <div style={{fontSize:11,color:C.text,lineHeight:1.8}}>
+          <span style={{color:C.green}}>A * B</span> applies a <em>geometric transformation</em> — shapes warp, rotate, shear. Each output cell is a dot product of a row and a column.<br/>
+          <span style={{color:C.orange}}>A .* B</span> simply <em>scales each element independently</em> — no row-column dance, no geometry.
+        </div>
+      </div>
+
+      <div style={{display:'flex',gap:20,justifyContent:'center',flexWrap:'wrap'}}>
+        <MatrixGrid data={A} onChange={setA} color={C.blue} label="A"/>
+        <MatrixGrid data={B} onChange={setB} color={C.red} label="B"/>
+      </div>
+
+      <div style={{display:'flex',gap:14,justifyContent:'center',flexWrap:'wrap'}}>
+        <MiniCanvas pts={trf(A,UNIT)} color={C.blue} label="A alone" note="A transforms unit square"/>
+        <MiniCanvas pts={trf(stdR,UNIT)} color={C.green} label="A * B (Matrix)" note="Geometric dance: row × col"/>
+        <MiniCanvas pts={trf(ewR,UNIT)} color={C.orange} label="A .* B (Element)" note="Just scaling — no rotation"/>
+      </div>
+
+      <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:14}}>
+        {[
+          {label:'A * B — Standard Matrix Mul',data:stdR,color:C.green,op:'Dot product (geometric)'},
+          {label:'A .* B — Element-wise',data:ewR,color:C.orange,op:'Direct element multiply'},
+        ].map(({label,data,color,op})=>(
+          <div key={label} style={{padding:'14px 16px',background:C.bgCard,borderRadius:12,border:`1px solid ${color}33`,fontFamily:MONO}}>
+            <div style={{fontSize:10,color,letterSpacing:'0.18em',marginBottom:10,textTransform:'uppercase'}}>{label}</div>
+            <div style={{display:'flex',alignItems:'center',gap:6}}>
+              <Bracket side="left" color={color} h={80}/>
+              <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:5}}>
+                {data.map((row,r)=>row.map((val,c)=>(
+                  <div key={`${r}-${c}`} style={{
+                    width:58,height:40,display:'flex',alignItems:'center',justifyContent:'center',
+                    background:C.bgPanel,borderRadius:6,color,fontSize:16,fontWeight:700,border:`1px solid ${color}33`,fontFamily:MONO,
+                  }}>{fmt(val)}</div>
+                )))}
+              </div>
+              <Bracket side="right" color={color} h={80}/>
+            </div>
+            <div style={{marginTop:8,fontSize:10,color:C.textDim}}>{op}</div>
+          </div>
+        ))}
+      </div>
+
+      <div style={{textAlign:'center',padding:'12px 16px',background:C.bgCard,borderRadius:10,border:`1px solid ${C.border}`,fontFamily:MONO,fontSize:13}}>
+        {equal
+          ? <span style={{color:C.yellow}}>⚠ Results happen to be equal for this input — try other values to see the difference!</span>
+          : <span style={{color:C.red}}>✗ A*B ≠ A.*B — Fundamentally different operations with different geometry</span>
+        }
+      </div>
+    </div>
+  );
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// ROOT APP
+// ════════════════════════════════════════════════════════════════════════════
+const TABS = [
+  { id:0, icon:'⊗', label:'Matrix ×',      color:C.blue   },
+  { id:1, icon:'•', label:'Dot Product',   color:C.green  },
+  { id:2, icon:'⊞', label:'FEM Stiffness', color:C.purple },
+  { id:3, icon:'⚡', label:'MATLAB Reality',color:C.yellow },
+];
+
+function App() {
+  const [tab, setTab] = useState(0);
+
+  return (
+    <div style={{minHeight:'100vh',background:C.bg}}>
+      {/* Header */}
+      <div style={{background:C.bgPanel,borderBottom:`1px solid ${C.border}`,padding:'20px 24px 0',position:'sticky',top:0,zIndex:100}}>
+        <div style={{maxWidth:960,margin:'0 auto'}}>
+          <div style={{display:'flex',alignItems:'baseline',gap:14,marginBottom:18,flexWrap:'wrap'}}>
+            <h1 style={{fontSize:'clamp(18px,4vw,26px)',fontWeight:800,letterSpacing:'-0.02em',lineHeight:1}}>
+              Matrix &amp; Dot Product
+              <span style={{
+                background:`linear-gradient(135deg,${C.blue},${C.purple},${C.red})`,
+                WebkitBackgroundClip:'text',WebkitTextFillColor:'transparent',backgroundClip:'text',
+              }}> Laboratory</span>
+            </h1>
+            <span style={{fontSize:11,fontFamily:MONO,color:C.textDim,letterSpacing:'0.14em'}}>v2.0 / INTERACTIVE</span>
+          </div>
+          <div style={{display:'flex',gap:2,overflowX:'auto'}}>
+            {TABS.map(t=>(
+              <button key={t.id} onClick={()=>setTab(t.id)} style={{
+                padding:'9px 16px',border:'none',cursor:'pointer',
+                fontFamily:MONO,fontSize:'clamp(10px,2vw,12px)',letterSpacing:'0.05em',
+                borderRadius:'8px 8px 0 0',transition:'all 0.2s',whiteSpace:'nowrap',
+                background: tab===t.id ? C.bgCard : 'transparent',
+                color: tab===t.id ? C.white : C.gray,
+                borderBottom: tab===t.id ? `2px solid ${t.color}` : '2px solid transparent',
+              }}>
+                {t.icon} {t.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Content */}
+      <div style={{maxWidth:960,margin:'0 auto',padding:'28px 20px 60px'}}>
+        <div style={{display: tab===0?'block':'none'}} className={tab===0?'tab-panel active':'tab-panel'}><TabMatrix/></div>
+        <div style={{display: tab===1?'block':'none'}} className={tab===1?'tab-panel active':'tab-panel'}><TabDotProduct/></div>
+        <div style={{display: tab===2?'block':'none'}} className={tab===2?'tab-panel active':'tab-panel'}><TabFEM/></div>
+        <div style={{display: tab===3?'block':'none'}} className={tab===3?'tab-panel active':'tab-panel'}><TabMATLAB/></div>
+      </div>
+
+      {/* Footer */}
+      <div style={{textAlign:'center',fontSize:10,fontFamily:MONO,color:C.textDim,padding:'0 0 24px'}}>
+        Matrix & Dot Product Laboratory · Monokai Midnight · {new Date().getFullYear()}
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+</script>
+</body>
+</html>
